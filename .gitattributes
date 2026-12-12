@@ -1,6 +1,12 @@
 # 换行符：Windows 上 core.autocrlf=true 会在检出时把文本转成 CRLF，
-# 但 shell 脚本必须保持 LF，否则 bash 读到的 shebang 和每行尾部都带 \r，
-# 会报 "$'\r': command not found" 之类的错误。
+# 导致 go.mod、wailsjs 绑定等文件反复出现"内容没变却显示已修改"的假改动。
+# 用 text=auto 让 Git 按内容判定文本/二进制并统一入库为 LF，
+# 检出时也不再自动转 CRLF，工作区从此保持干净。
+* text=auto eol=lf
+
+# 例外：Linux/Unix 脚本与桌面入口必须 LF（保留显式声明，防被上面的规则误伤）。
 *.sh text eol=lf
-# .desktop 是 Linux 桌面入口，带 CRLF 会被部分桌面环境当成非法字段。
 *.desktop text eol=lf
+
+# 例外：Windows NSIS 安装脚本按惯例用 CRLF（makensis 在 CRLF 下更稳妥）。
+*.nsi text eol=crlf
