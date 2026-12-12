@@ -1,7 +1,7 @@
 import './style.css';
 import { ManageFrpcCache, IsFrpcReady, PrepareFrpc } from '../wailsjs/go/main/App';
-import { GetNodes, StartPrefer, CancelPrefer, SaveCSV, SaveImage, StartSpeedTest, CancelSpeedTest, PauseSpeedTest, ResumeSpeedTest, GetAutostart, SetAutostart, HideToTray, QuitApp, GetLocalIPs, GetMyIPInfo, QueryIPInfo, RequestClose, SetCloseAction, GetSettings, SaveSettings, AppendRunLog, ExportRunLog, GetRunLogPath } from '../wailsjs/go/main/App';
-import { EventsOn, WindowMinimise, WindowToggleMaximise, WindowGetPosition, WindowSetPosition, BrowserOpenURL } from '../wailsjs/runtime';
+import { GetNodes, GetNodeStats, GetNodeUptime, StartPrefer, CancelPrefer, SaveCSV, SaveImage, StartSpeedTest, CancelSpeedTest, PauseSpeedTest, ResumeSpeedTest, GetAutostart, SetAutostart, HideToTray, QuitApp, GetLocalIPs, GetMyIPInfo, QueryIPInfo, RequestClose, SetCloseAction, GetSettings, SaveSettings, AppendRunLog, ExportRunLog, GetRunLogPath } from '../wailsjs/go/main/App';
+import { EventsOn, WindowMinimise, WindowToggleMaximise, WindowIsMaximised, WindowGetPosition, WindowSetPosition, BrowserOpenURL } from '../wailsjs/runtime';
 import { StartQZhuaLogin, LogoutQZhua, CancelQZhuaLogin, RestoreSession, SetRememberLogin } from '../wailsjs/go/main/App';
 import { CheckForUpdate, StartUpdateDownload, CancelUpdateDownload, InstallUpdateAndRestart, SkipUpdateVersion, GetUpdatePrefs, GetUpdateState, SetAutoUpdateCheck } from '../wailsjs/go/main/App';
 import { PingMCServer } from '../wailsjs/go/main/App';
@@ -132,13 +132,48 @@ document.querySelectorAll('.nav-item').forEach((btn) => {
         // 隐藏期间攒下的变更在这里一次性补建
         if (btn.dataset.view === 'bandwidth' && bandwidthGroupsDirty) buildBandwidthGroups();
         if (btn.dataset.view === 'tools') ensureToolsLoaded();
+        if (btn.dataset.view === 'status') ensureStatusLoaded();
         if (btn.dataset.view === 'mc') $('mcAddress').focus();
     });
 });
 
 // ---------- 自定义标题栏 ----------
+// 最大化状态以窗口实际状态为准：按钮点击、双击标题栏、系统快捷键（Win+↑）
+// 都能改变它，只在前端翻转标志会与真实状态错位，图标就卡在“最大化”上。
+async function syncMaximiseState() {
+    try {
+        const maxed = Boolean(await WindowIsMaximised());
+        document.body.classList.toggle('is-maximized', maxed);
+        const btn = $('tbMax');
+        if (btn) {
+            const label = maxed ? '还原' : '最大化';
+            btn.title = label;
+            btn.setAttribute('aria-label', label);
+        }
+    } catch {
+        /* 运行时不可用（例如在浏览器里直接预览）时保持默认图标 */
+    }
+}
+
+// 最大化/还原的瞬间 WebView 可能还带着点击时的 hover 状态不重绘，按钮会一直灰着。
+// 这里先压掉 hover 样式，等用户真正移动鼠标再放开。
+function suppressTitlebarHover() {
+    document.body.classList.add('tb-hover-off');
+    window.addEventListener('mousemove', () => {
+        document.body.classList.remove('tb-hover-off');
+    }, { once: true });
+}
+
+async function toggleMaximise() {
+    await WindowToggleMaximise();
+    suppressTitlebarHover();
+    await syncMaximiseState();
+}
+
 $('tbMin').addEventListener('click', () => WindowMinimise());
-$('tbMax').addEventListener('click', () => WindowToggleMaximise());
+$('tbMax').addEventListener('click', () => { toggleMaximise(); });
+window.addEventListener('resize', debounce(() => { syncMaximiseState(); }, 120));
+syncMaximiseState();
 // ---------- 关闭窗口行为：直接缩到托盘 / 弹窗询问 ----------
 // 偏好以 Go 侧为准：Alt+F4、任务栏关闭和标题栏 × 都会在 Go 的 OnBeforeClose
 // 里判断，只存 localStorage 覆盖不到前两者。
@@ -1105,7 +1140,7 @@ window.addEventListener('mousemove', (e) => {
 });
 window.addEventListener('mouseup', () => { dragging = null; });
 titlebar.addEventListener('dblclick', (e) => {
-    if (!e.target.closest('.tb-btn')) WindowToggleMaximise();
+    if (!e.target.closest('.tb-btn')) toggleMaximise();
 });
 
 // ---------- 节点数据 & 卡片渲染 ----------
@@ -2954,3 +2989,240 @@ if ($('mcForm')) {
         queryMC();
     });
 }
+
+// ---------- 节点状态（/node_stats + /node_uptime） ----------
+// 与测速页的关键差别：这两个接口免登录，且 /node_stats 会把离线节点一起返回，
+// 而测速页用的 /node 只列在线节点。所以这里独立加载，不挂在登录态上。
+let statusNodes = [];
+let statusFilter = 'all';
+let statusQuery = '';
+let statusFetchedAt = 0;
+let statusLoading = false;
+let statusDetailSeq = 0;
+// 上次加载失败的原因。非空时 buildStatusView() 不再用旧数据重建，避免把过期快照
+// 当成实时状态展示（筛选、搜索都会走 buildStatusView）。
+let statusError = '';
+
+// 状态变化快，超过 1 分钟再进视图就重拉；与后端 60s 缓存窗口保持一致。
+const STATUS_STALE_MS = 60 * 1000;
+
+function fmtBytes(value) {
+    const n = Number(value) || 0;
+    if (n <= 0) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let i = 0;
+    let x = n;
+    while (x >= 1024 && i < units.length - 1) {
+        x /= 1024;
+        i += 1;
+    }
+    return `${x.toFixed(i === 0 ? 0 : 2)} ${units[i]}`;
+}
+
+const fmtPercent = (value) => `${Number((Number(value) || 0).toFixed(2))}%`;
+const loadTone = (pct, warn, danger) => (pct >= danger ? 'high' : pct >= warn ? 'mid' : 'low');
+
+const statusMatchesQuery = (node) => {
+    const q = statusQuery.trim().toLowerCase();
+    return !q || String(node.id).includes(q) || String(node.name || '').toLowerCase().includes(q);
+};
+
+function statusCardHTML(n) {
+    const pill = n.group === 'vip' ? '<span class="pill vip">VIP</span>' : '<span class="pill user">普通</span>';
+    const badge = n.online
+        ? '<span class="st-badge online"><i></i>在线</span>'
+        : '<span class="st-badge offline"><i></i>离线</span>';
+    const head = `<div class="nc-top"><span class="nc-id">#${n.id}</span>${badge}</div>
+        <div class="st-title"><b>${esc(n.name)}</b>${pill}</div>`;
+    if (!n.online) {
+        return `<div class="st-card offline" data-status-id="${n.id}">${head}<div class="st-offline-note">节点当前不可用，无负载与流量数据</div></div>`;
+    }
+    const bw = Math.max(0, Math.min(100, Number(n.bandwidth) || 0));
+    const cpu = Math.max(0, Math.min(100, Number(n.cpu) || 0));
+    return `<div class="st-card online" data-status-id="${n.id}">${head}
+        <div class="st-traffic"><div><span>今日上传</span><b>${fmtBytes(n.upload)}</b></div><div><span>今日下载</span><b>${fmtBytes(n.download)}</b></div></div>
+        <div class="st-bars">
+            <div class="st-bar ${loadTone(bw, 50, 80)}"><div class="st-bar-top"><span>带宽</span><b>${fmtPercent(bw)}</b></div><div class="st-meter"><i style="width:${bw}%"></i></div></div>
+            <div class="st-bar ${loadTone(cpu, 40, 70)}"><div class="st-bar-top"><span>CPU</span><b>${fmtPercent(cpu)}</b></div><div class="st-meter"><i style="width:${cpu}%"></i></div></div>
+        </div>
+        <div class="st-foot"><span>连接 ${n.conns}</span><span>隧道 ${n.tunnels}</span><span>客户端 ${n.clients}</span></div>
+    </div>`;
+}
+
+function renderStatusSummary() {
+    const box = $('statusSummary');
+    if (!box) return;
+    const total = statusNodes.length;
+    if (!total) {
+        box.classList.add('hidden');
+        return;
+    }
+    const onlineList = statusNodes.filter((n) => n.online);
+    const offlineList = statusNodes.filter((n) => !n.online);
+    const rate = (onlineList.length / total) * 100;
+    const upload = onlineList.reduce((sum, n) => sum + (Number(n.upload) || 0), 0);
+    const download = onlineList.reduce((sum, n) => sum + (Number(n.download) || 0), 0);
+    const busy = onlineList.filter((n) => (Number(n.cpu) || 0) >= 70 || (Number(n.bandwidth) || 0) >= 80).length;
+    const ago = statusFetchedAt ? Math.max(0, Math.round((Date.now() - statusFetchedAt) / 1000)) : 0;
+    box.innerHTML = `
+        <div class="st-metric ${rate >= 99 ? 'ok' : rate >= 90 ? 'mid' : 'bad'}"><span>即时在线率</span><strong>${rate.toFixed(1)}<em>%</em></strong><small>${onlineList.length} / ${total} 个节点在线</small></div>
+        <div class="st-metric ${offlineList.length ? 'bad' : 'ok'}"><span>离线节点</span><strong>${offlineList.length}<em> 个</em></strong><small>${offlineList.length ? esc(offlineList.map((n) => n.name).join('、')) : '全部在线'}</small></div>
+        <div class="st-metric"><span>今日总流量</span><strong>${fmtBytes(upload + download)}</strong><small>上传 ${fmtBytes(upload)} · 下载 ${fmtBytes(download)}</small></div>
+        <div class="st-metric ${busy ? 'mid' : 'ok'}"><span>高负载节点</span><strong>${busy}<em> 个</em></strong><small>CPU ≥ 70% 或带宽 ≥ 80%</small></div>
+        <div class="st-stamp">数据更新于 ${ago} 秒前 · 来自 CHMLFrp /node_stats</div>
+    `;
+    box.classList.remove('hidden');
+}
+
+function buildStatusView() {
+    // 失败态由 loadStatusNodes 的 catch 负责渲染，这里直接返回，
+    // 否则点筛选/搜索会把错误提示覆盖成一批没有失败标记的旧数据。
+    if (statusError) return;
+    renderStatusSummary();
+    const wrap = $('statusGroups');
+    if (!wrap) return;
+    const visible = statusNodes.filter((n) =>
+        (statusFilter === 'all' || (statusFilter === 'online' ? n.online : !n.online)) && statusMatchesQuery(n)
+    );
+    const total = statusNodes.length;
+    const online = statusNodes.filter((n) => n.online).length;
+    $('statusOnlineCount').textContent = String(online);
+    $('statusOfflineCount').textContent = String(total - online);
+    $('statusOnlineRate').textContent = total ? `${((online / total) * 100).toFixed(1)}%` : '--';
+    $('statusFilterCount').textContent = `${visible.length} 个节点`;
+
+    const groups = [
+        { key: 'offline', title: '离线节点', list: visible.filter((n) => !n.online) },
+        { key: 'vip', title: '会员节点', list: visible.filter((n) => n.online && n.group === 'vip') },
+        { key: 'user', title: '普通节点', list: visible.filter((n) => n.online && n.group !== 'vip') },
+    ].filter((g) => g.list.length);
+
+    if (!groups.length) {
+        wrap.innerHTML = '<div class="empty-state"><b>没有匹配的节点</b><small>换个关键词或筛选条件试试</small></div>';
+        return;
+    }
+    wrap.innerHTML = groups.map((g) => `
+        <div class="group status-group ${g.key}">
+            <div class="group-head"><span class="gh-title">${g.title}</span><span class="gh-line"></span><span class="gh-count">${g.list.length} 个节点</span></div>
+            <div class="st-cards">${g.list.map(statusCardHTML).join('')}</div>
+        </div>
+    `).join('');
+}
+
+async function loadStatusNodes(force = false) {
+    if (statusLoading) return;
+    statusLoading = true;
+    const btn = $('statusRefreshBtn');
+    if (btn) btn.disabled = true;
+    if (!statusNodes.length) {
+        $('statusGroups').innerHTML = '<div class="empty-state"><span class="loader"></span><b>正在读取节点状态</b><small>数据来自 CHMLFrp 官方接口</small></div>';
+    }
+    try {
+        const list = await GetNodeStats(force);
+        statusNodes = Array.isArray(list) ? list : [];
+        statusFetchedAt = Date.now();
+        statusError = '';
+        buildStatusView();
+    } catch (err) {
+        // 失败时清掉快照，避免顶部计数和汇总继续显示上一次的在线率。
+        statusError = String(err || '未知错误');
+        statusNodes = [];
+        statusFetchedAt = 0;
+        $('statusOnlineCount').textContent = '--';
+        $('statusOfflineCount').textContent = '--';
+        $('statusOnlineRate').textContent = '--';
+        $('statusFilterCount').textContent = '-- 个节点';
+        $('statusSummary')?.classList.add('hidden');
+        $('statusGroups').innerHTML = `<div class="empty-state"><b>节点状态读取失败</b><small>${esc(statusError)}</small></div>`;
+    } finally {
+        statusLoading = false;
+        if (btn) btn.disabled = false;
+    }
+}
+
+function ensureStatusLoaded(force = false) {
+    if (statusLoading) return;
+    if (force || !statusFetchedAt || Date.now() - statusFetchedAt > STATUS_STALE_MS) loadStatusNodes(force);
+}
+
+function renderUptimeChart(points) {
+    const chart = $('statusUptimeChart');
+    if (!chart) return;
+    const pts = (points || []).filter((p) => p && Number.isFinite(Number(p.uptime)));
+    if (!pts.length) {
+        chart.innerHTML = '<div class="status-chart-empty">该节点暂无在线率记录</div>';
+        $('statusUptimeMeta').textContent = '无数据';
+        return;
+    }
+    const values = pts.map((p) => Number(p.uptime));
+    const avg = values.reduce((a, b) => a + b, 0) / values.length;
+    const low = Math.min(...values);
+    $('statusDetailAvg').textContent = `${avg.toFixed(2)}%`;
+    $('statusUptimeMeta').textContent = `近 ${pts.length} 天 · 最低 ${low.toFixed(2)}%`;
+    chart.innerHTML = pts.map((p) => {
+        const v = Number(p.uptime);
+        const h = Math.max(2, Math.min(100, v));
+        const tone = v >= 99.5 ? 'ok' : v >= 95 ? 'mid' : 'bad';
+        const label = String(p.recorded_at || '').slice(5, 10).replace('-', '/');
+        return `<div class="st-col" title="${label} 在线率 ${v.toFixed(2)}%"><span>${v < 99.5 ? `${Number(v.toFixed(1))}%` : ''}</span><div class="st-col-track"><i class="${tone}" style="height:${h}%"></i></div><small>${label}</small></div>`;
+    }).join('');
+}
+
+async function showStatusDetail(node) {
+    if (!node) return;
+    const seq = ++statusDetailSeq;
+    $('statusDetail').classList.remove('hidden');
+    $('statusDetailName').textContent = node.name;
+    const stateEl = $('statusDetailState');
+    stateEl.textContent = node.online ? '在线' : '离线';
+    stateEl.className = node.online ? 'st-ok' : 'st-bad';
+    $('statusDetailUp').textContent = node.online ? fmtBytes(node.upload) : '--';
+    $('statusDetailDown').textContent = node.online ? fmtBytes(node.download) : '--';
+    $('statusDetailBandwidth').textContent = node.online ? fmtPercent(node.bandwidth) : '--';
+    $('statusDetailCpu').textContent = node.online ? fmtPercent(node.cpu) : '--';
+    $('statusDetailConns').textContent = node.online ? String(node.conns) : '--';
+    $('statusDetailTunnels').textContent = node.online ? `${node.tunnels} / ${node.clients}` : '--';
+    $('statusDetailAvg').textContent = '--';
+    $('statusUptimeMeta').textContent = '加载中…';
+    $('statusUptimeChart').innerHTML = '<div class="status-chart-empty">正在读取在线率</div>';
+    try {
+        const data = await GetNodeUptime(node.name, 7);
+        if (seq !== statusDetailSeq) return; // 期间切了别的节点，丢弃旧结果
+        renderUptimeChart(data?.history_uptime || []);
+    } catch (err) {
+        if (seq !== statusDetailSeq) return;
+        $('statusUptimeChart').innerHTML = `<div class="status-chart-empty">${esc(err)}</div>`;
+        $('statusUptimeMeta').textContent = '读取失败';
+    }
+}
+
+function closeStatusDetail() {
+    statusDetailSeq += 1;
+    $('statusDetail')?.classList.add('hidden');
+}
+
+$('statusRefreshBtn')?.addEventListener('click', () => loadStatusNodes(true));
+document.querySelectorAll('.status-filter').forEach((btn) => {
+    btn.addEventListener('click', () => {
+        statusFilter = btn.dataset.statusFilter || 'all';
+        document.querySelectorAll('.status-filter').forEach((b) => b.classList.toggle('active', b === btn));
+        // 首屏还在加载时先只记下选择：此时重建会把「正在读取」占位顶成空状态，
+        // 等 loadStatusNodes 成功后自然会按最新的筛选条件重建。
+        if (!statusLoading) buildStatusView();
+    });
+});
+$('statusNodeSearch')?.addEventListener('input', debounce((event) => {
+    statusQuery = event.target.value;
+    if (!statusLoading) buildStatusView();
+}));
+$('statusGroups')?.addEventListener('click', (event) => {
+    const card = event.target.closest('.st-card');
+    if (!card) return;
+    const node = statusNodes.find((n) => String(n.id) === card.dataset.statusId);
+    showStatusDetail(node);
+});
+$('closeStatusDetail')?.addEventListener('click', closeStatusDetail);
+$('statusDetailBackdrop')?.addEventListener('click', closeStatusDetail);
+document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !$('statusDetail')?.classList.contains('hidden')) closeStatusDetail();
+});

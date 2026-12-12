@@ -16,7 +16,7 @@
     <div class="tb-left"></div>
     <div class="tb-right">
         <button class="tb-btn" id="tbMin" title="最小化">−</button>
-        <button class="tb-btn" id="tbMax" title="最大化">□</button>
+        <button class="tb-btn" id="tbMax" type="button" title="最大化" aria-label="最大化"><svg class="tb-ico tb-ico-max" viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="2" width="8" height="8" rx="1"/></svg><svg class="tb-ico tb-ico-restore" viewBox="0 0 12 12" aria-hidden="true"><rect x="1.2" y="4.4" width="6.4" height="6.4" rx="1"/><path d="M3.6 4.4V2.6a1 1 0 0 1 1-1h5.8a1 1 0 0 1 1 1v5.8a1 1 0 0 1-1 1H8.6"/></svg></button>
         <button class="tb-btn close" id="tbClose" title="关闭">×</button>
     </div>
 </div>
@@ -27,6 +27,7 @@
         <nav class="nav">
             <button class="nav-item active" data-view="bandwidth" title="带宽测速"><span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M4 17V7m5 10V4m6 13V9m5 8V2"/><path d="M2 20h20"/></svg></span><span>带宽测速</span></button>
             <button class="nav-item" data-view="speed" title="延迟测速"><span class="nav-icon"><svg class="nav-fill" viewBox="0 0 24 24"><path d="M13 2 4 13h7l-1 9 9-12h-7z"/></svg></span><span>延迟测速</span></button>
+            <button class="nav-item" data-view="status" title="节点状态"><span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M3 12h4l2.5-6 3.5 12 2.5-6h5"/></svg></span><span>节点状态</span></button>
             <button class="nav-item" data-view="tools" title="本机 IP"><span class="nav-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg></span><span>本机 IP</span></button>
             <button class="nav-item" data-view="mc" title="MC 查询"><span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M12 2.5 3.5 7v10l8.5 5 8.5-5V7z"/><path d="M3.5 7 12 12l8.5-5"/><path d="M12 12v10"/></svg></span><span>MC 查询</span></button>
             <button class="nav-item" data-view="logs" title="运行日志"><span class="nav-icon"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg></span><span>运行日志</span></button>
@@ -53,6 +54,42 @@
             </div>
             <footer class="preferbar"><div class="prefer-current"><span>当前测速节点</span><b id="preferStatus">未开始</b></div><div class="prefer-actions"><button id="selectAllBtn" class="btn secondary">全选节点</button><button id="preferCancelBtn" class="btn speed-stop hidden">停止测速</button><button id="preferBtn" class="btn speed-pause">开始测速</button></div></footer>
             <div class="bandwidth-progress prefer-progress-bar"><span id="preferProgressFill"></span></div>
+        </section>
+
+        <section id="view-status" class="view">
+            <header class="compact-head"><div><h1>节点状态</h1><p>各节点实时在线状态、今日流量与负载，免登录即可查看</p></div><div class="compact-stats"><span>在线 <b id="statusOnlineCount">--</b></span><span>离线 <b id="statusOfflineCount">--</b></span><span>在线率 <b id="statusOnlineRate">--</b></span></div><div class="toolbar"><button id="statusRefreshBtn" class="tool-btn" type="button"><span>↻</span>刷新</button></div></header>
+            <div class="filter-row">
+                <span class="filter-caption">按状态筛选</span>
+                <button class="filter status-filter active" data-status-filter="all">全部</button>
+                <button class="filter status-filter" data-status-filter="online">在线</button>
+                <button class="filter status-filter" data-status-filter="offline">离线</button>
+                <label class="node-search"><span>⌕</span><input id="statusNodeSearch" type="search" placeholder="搜索节点名称或编号" autocomplete="off"></label>
+                <span class="filter-count" id="statusFilterCount">-- 个节点</span>
+            </div>
+            <div class="view-scroll">
+                <div id="statusSummary" class="status-summary hidden"></div>
+                <div id="statusGroups" class="status-groups"><div class="empty-state"><b>正在读取节点状态</b><small>数据来自 CHMLFrp 官方接口</small></div></div>
+            </div>
+
+            <div id="statusDetail" class="bandwidth-modal hidden">
+                <div class="bandwidth-modal-backdrop" id="statusDetailBackdrop"></div>
+                <div class="bandwidth-modal-card status-detail-card" role="dialog" aria-modal="true" aria-labelledby="statusDetailName">
+                    <div class="modal-titlebar"><span>节点状态 · <b id="statusDetailName">--</b></span><button id="closeStatusDetail" class="modal-close" type="button" aria-label="关闭">×</button></div>
+                    <div class="status-detail-grid">
+                        <div><span>当前状态</span><b id="statusDetailState">--</b></div>
+                        <div><span>近 7 天在线率</span><b id="statusDetailAvg">--</b></div>
+                        <div><span>今日上传</span><b id="statusDetailUp">--</b></div>
+                        <div><span>今日下载</span><b id="statusDetailDown">--</b></div>
+                        <div><span>带宽负载</span><b id="statusDetailBandwidth">--</b></div>
+                        <div><span>CPU 负载</span><b id="statusDetailCpu">--</b></div>
+                        <div><span>活跃连接</span><b id="statusDetailConns">--</b></div>
+                        <div><span>隧道 / 客户端</span><b id="statusDetailTunnels">--</b></div>
+                    </div>
+                    <div class="status-uptime-head"><b>每日在线率</b><span id="statusUptimeMeta">加载中…</span></div>
+                    <div id="statusUptimeChart" class="status-uptime-chart"><div class="status-chart-empty">正在读取在线率</div></div>
+                    <p class="status-detail-note">数据来自 CHMLFrp 官方 /node_stats 与 /node_uptime 接口，均无需登录。今日流量按服务端自然日统计；离线节点不提供负载数据。</p>
+                </div>
+            </div>
         </section>
 
         <section id="view-bandwidth" class="view active">
