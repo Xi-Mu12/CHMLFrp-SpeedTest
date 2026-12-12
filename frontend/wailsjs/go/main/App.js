@@ -54,6 +54,14 @@ export function GetMyIPInfo() {
   return window['go']['main']['App']['GetMyIPInfo']();
 }
 
+export function GetNodeStats(arg1) {
+  return window['go']['main']['App']['GetNodeStats'](arg1);
+}
+
+export function GetNodeUptime(arg1, arg2) {
+  return window['go']['main']['App']['GetNodeUptime'](arg1, arg2);
+}
+
 export function GetNodes(arg1, arg2) {
   return window['go']['main']['App']['GetNodes'](arg1, arg2);
 }

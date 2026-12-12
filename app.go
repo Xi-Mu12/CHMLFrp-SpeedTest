@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -111,6 +112,53 @@ func (a *App) GetNodes(group string, force bool) ([]NodeItem, error) {
 		})
 	}
 	return out, nil
+}
+
+// NodeStatItem 是「节点状态」视图用的扁平结构。
+// 与 NodeItem 的区别在于它覆盖离线节点，并带上今日流量与负载。
+type NodeStatItem struct {
+	ID        int     `json:"id"`
+	Name      string  `json:"name"`
+	Group     string  `json:"group"`
+	Online    bool    `json:"online"`
+	Upload    int64   `json:"upload"`   // 今日上传，byte
+	Download  int64   `json:"download"` // 今日下载，byte
+	Bandwidth float64 `json:"bandwidth"`
+	CPU       float64 `json:"cpu"`
+	Conns     int     `json:"conns"`
+	Clients   int     `json:"clients"`
+	Tunnels   int     `json:"tunnels"`
+}
+
+// GetNodeStats 返回全量节点的实时状态，含离线节点。
+// /node_stats 免 Token，所以未登录也能用——节点状态视图不依赖登录态。
+func (a *App) GetNodeStats(force bool) ([]NodeStatItem, error) {
+	stats, err := FetchNodeStats(force)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]NodeStatItem, 0, len(stats))
+	for _, s := range stats {
+		out = append(out, NodeStatItem{
+			ID:        s.ID,
+			Name:      s.NodeName,
+			Group:     s.NodeGroup,
+			Online:    strings.EqualFold(strings.TrimSpace(s.State), "online"),
+			Upload:    s.TotalTrafficOut,
+			Download:  s.TotalTrafficIn,
+			Bandwidth: float64(s.BandwidthUsagePercent),
+			CPU:       float64(s.CPUUsage),
+			Conns:     int(s.CurCounts),
+			Clients:   int(s.ClientCounts),
+			Tunnels:   int(s.TunnelCounts),
+		})
+	}
+	return out, nil
+}
+
+// GetNodeUptime 返回单个节点最近 days 天的在线率记录（上限 90 天）。
+func (a *App) GetNodeUptime(node string, days int) (NodeUptime, error) {
+	return FetchNodeUptime(node, days)
 }
 
 // SpeedTick 推送给表盘的一帧实时速度

@@ -28,6 +28,10 @@ export function GetLocalIPs():Promise<Array<main.LocalIP>>;
 
 export function GetMyIPInfo():Promise<main.IPGeo>;
 
+export function GetNodeStats(arg1:boolean):Promise<Array<main.NodeStatItem>>;
+
+export function GetNodeUptime(arg1:string,arg2:number):Promise<main.NodeUptime>;
+
 export function GetNodes(arg1:string,arg2:boolean):Promise<Array<main.NodeItem>>;
 
 export function GetRunLogPath():Promise<string>;

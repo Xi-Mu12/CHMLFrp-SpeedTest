@@ -85,6 +85,40 @@ func (b *flexBool) UnmarshalJSON(data []byte) error {
 	return fmt.Errorf("无法解析 bool: %s", string(data))
 }
 
+// flexInt / flexFloat 处理同一字段在不同节点、不同版本里有时给数字、
+// 有时给字符串的情况（文档写 str、实测给 int，处理反了就会整批解析失败）。
+type flexInt int
+
+func (n *flexInt) UnmarshalJSON(data []byte) error {
+	s := strings.Trim(string(data), `" `)
+	if s == "" || strings.EqualFold(s, "null") {
+		*n = 0
+		return nil
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return fmt.Errorf("无法解析数字: %s", string(data))
+	}
+	*n = flexInt(int(v))
+	return nil
+}
+
+type flexFloat float64
+
+func (f *flexFloat) UnmarshalJSON(data []byte) error {
+	s := strings.Trim(string(data), `" `)
+	if s == "" || strings.EqualFold(s, "null") {
+		*f = 0
+		return nil
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return fmt.Errorf("无法解析数字: %s", string(data))
+	}
+	*f = flexFloat(v)
+	return nil
+}
+
 // NodeBasic 对应 GET /node 的 data[]（免 Token）
 type NodeBasic struct {
 	ID        int      `json:"id"`
@@ -405,4 +439,140 @@ func FilterNodesByGroup(nodes []NodeBasic, group string) []NodeBasic {
 		}
 	}
 	return out
+}
+
+// ---------- 节点实时状态（/node_stats、/node_uptime） ----------
+// 这两个接口与 /node 不同：/node 只返回在线节点，而 /node_stats 连离线节点一起给，
+// 并附带今日流量、带宽/CPU 负载，是「节点状态」视图的数据源。两者都免 Token，
+// 所以未登录也能看到节点是否在线——这是它们相对 /nodeinfo 的关键差别。
+
+// NodeStat 对应 GET /node_stats 的 data[]（免 Token）。
+// 流量是「今日」累计值（服务端按自然日重置），单位 byte。
+// /node_stats 优先/上传方向以实测为准：total_traffic_in 是今日下载，_out 是今日上传。
+type NodeStat struct {
+	ID                        int       `json:"id"`
+	NodeName                  string    `json:"node_name"`
+	NodeGroup                 string    `json:"nodegroup"`
+	State                     string    `json:"state"` // online / offline
+	TotalTrafficIn            int64     `json:"total_traffic_in"`
+	TotalTrafficOut           int64     `json:"total_traffic_out"`
+	BandwidthUsagePercent     flexFloat `json:"bandwidth_usage_percent"`
+	CurrentUploadUsagePercent flexFloat `json:"current_upload_usage_percent"`
+	CPUUsage                  flexFloat `json:"cpu_usage"`
+	CurCounts                 flexInt   `json:"cur_counts"`
+	ClientCounts              flexInt   `json:"client_counts"`
+	TunnelCounts              flexInt   `json:"tunnel_counts"`
+}
+
+type nodeStatsResp struct {
+	Msg   string     `json:"msg"`
+	Code  int        `json:"code"`
+	State string     `json:"state"`
+	Data  []NodeStat `json:"data"`
+}
+
+// UptimePoint 是某一天的节点在线率快照。
+type UptimePoint struct {
+	RecordedAt string  `json:"recorded_at"`
+	Uptime     float64 `json:"uptime"`
+}
+
+// NodeUptime 对应 GET /node_uptime 的 data[0]。
+type NodeUptime struct {
+	ID        int           `json:"id"`
+	NodeName  string        `json:"node_name"`
+	State     string        `json:"state"`
+	NodeGroup string        `json:"nodegroup"`
+	History   []UptimePoint `json:"history_uptime"`
+}
+
+type nodeUptimeResp struct {
+	Msg   string       `json:"msg"`
+	Code  int          `json:"code"`
+	State string       `json:"state"`
+	Data  []NodeUptime `json:"data"`
+}
+
+// nodeStatsTTL 状态数据的缓存有效期。负载是秒级变化的，缓存窗口要比
+// 节点列表（5 分钟）短得多；「刷新」按钮可传 force 绕过。
+const nodeStatsTTL = time.Minute
+
+var (
+	nodeStatsMu    sync.Mutex
+	nodeStatsCache []NodeStat
+	nodeStatsAt    time.Time
+)
+
+// FetchNodeStats 拉取全量节点实时状态（含离线节点），命中缓存时直接返回。
+func FetchNodeStats(force bool) ([]NodeStat, error) {
+	if !force {
+		nodeStatsMu.Lock()
+		if len(nodeStatsCache) > 0 && time.Since(nodeStatsAt) < nodeStatsTTL {
+			out := append([]NodeStat(nil), nodeStatsCache...)
+			nodeStatsMu.Unlock()
+			return out, nil
+		}
+		nodeStatsMu.Unlock()
+	}
+	resp, err := apiHTTPClient.Get(ApiBase + "/node_stats")
+	if err != nil {
+		return nil, fmt.Errorf("获取节点状态失败: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return nil, fmt.Errorf("获取节点状态失败(%d)", resp.StatusCode)
+	}
+	var r nodeStatsResp
+	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+		return nil, fmt.Errorf("解析节点状态失败: %w", err)
+	}
+	if strings.ToLower(strings.TrimSpace(r.State)) != "success" {
+		if r.Msg == "" {
+			r.Msg = "接口未返回成功状态"
+		}
+		return nil, fmt.Errorf("获取节点状态失败: %s", r.Msg)
+	}
+	nodeStatsMu.Lock()
+	nodeStatsCache = append([]NodeStat(nil), r.Data...)
+	nodeStatsAt = time.Now()
+	nodeStatsMu.Unlock()
+	return r.Data, nil
+}
+
+// FetchNodeUptime 取单个节点最近 days 天的在线率（接口上限 90 天）。
+func FetchNodeUptime(nodeName string, days int) (NodeUptime, error) {
+	var out NodeUptime
+	nodeName = strings.TrimSpace(nodeName)
+	if nodeName == "" {
+		return out, fmt.Errorf("节点名称为空")
+	}
+	if days <= 0 {
+		days = 7
+	}
+	if days > 90 {
+		days = 90
+	}
+	u := ApiBase + "/node_uptime?time=" + strconv.Itoa(days) + "&node=" + url.QueryEscape(nodeName)
+	resp, err := apiHTTPClient.Get(u)
+	if err != nil {
+		return out, fmt.Errorf("获取节点在线率失败: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return out, fmt.Errorf("获取节点在线率失败(%d)", resp.StatusCode)
+	}
+	var r nodeUptimeResp
+	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+		return out, fmt.Errorf("解析节点在线率失败: %w", err)
+	}
+	if strings.ToLower(strings.TrimSpace(r.State)) != "success" {
+		if r.Msg == "" {
+			r.Msg = "接口未返回成功状态"
+		}
+		return out, fmt.Errorf("获取节点在线率失败: %s", r.Msg)
+	}
+	if len(r.Data) == 0 {
+		return out, fmt.Errorf("接口未返回该节点的在线率数据")
+	}
+	return r.Data[0], nil
 }
