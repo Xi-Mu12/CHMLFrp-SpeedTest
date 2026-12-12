@@ -4,7 +4,9 @@
 
 **CHMLFrp 节点带宽与延迟测速工具**
 
-基于 Wails + Go + 原生 Web 前端构建的桌面应用：并发探测节点延迟、经 frpc 隧道实测上下行吞吐，另带本机 IP 归属地与 Minecraft 服务器查询，Windows 版本内置自动更新。
+官网：[**t.ximua.top**](https://t.ximua.top) · 下载与更新说明都在官网上
+
+基于 Wails + Go + 原生 Web 前端构建的桌面应用：并发探测节点延迟、经 frpc 隧道实测上下行吞吐，另带节点状态、本机 IP 归属地与 Minecraft 服务器查询，Windows 版本内置自动更新。
 
 ![带宽测速界面](./assets/screenshot-bandwidth.png)
 
@@ -67,6 +69,15 @@
 
 测速参数：每个节点 TCPing 4 次、单次超时 3 秒、最大并发 20；丢包率超过 50% 的节点不计入排行榜。节点可连端口并不统一，`7000`、`80`、`81` 会并行探测，取第一个可连通者用于测速（不硬编码单一端口）。
 
+
+## 下载
+
+最新版本与三平台安装包（Windows 安装包、macOS `.dmg`、Linux `.deb`）都在官网，也可从 GitHub Releases 获取同一版本：
+
+- 官网下载：<https://t.ximua.top>
+- GitHub Releases：<https://github.com/Xi-Mu12/CHMLFrp-SpeedTest/releases/latest>
+
+> 带宽测速会临时占用账号的隧道配额并消耗流量，节点越多、时长越长，消耗越大。
 
 ## 环境要求
 
@@ -219,15 +230,15 @@ MC_LIVE=1 go test -tags desktop,production -run TestLive -v .
 
 欢迎提交 Issue 和 Pull Request！
 
-### Pull Request要求
+### Pull Request 要求
 
-- 当`git commit`时请遵循**Conventional Commits**规范
-- 
+- 当 `git commit` 时请遵循 **Conventional Commits** 规范
+
 ## 法律与隐私
 
+- [官网主页](https://t.ximua.top)
 - [隐私政策](https://xi-mu12.github.io/CHMLFrp-SpeedTest/privacy.html)
 - [服务条款](https://xi-mu12.github.io/CHMLFrp-SpeedTest/terms.html)
-- [项目主页](https://xi-mu12.github.io/CHMLFrp-SpeedTest/)
 
 ## 许可证
 
