@@ -288,9 +288,9 @@ jobs:
           find artifacts -type f \( -name '*.zip' -o -name '*.exe' -o -name '*.deb' -o -name '*.dmg' \) -exec cp {} dist/ \;
           ls -lh dist
 
-      # Release body 会原样展示在客户端的更新弹窗里（前端用 textContent 渲染，
-      # 不做 Markdown 解析），因此固定从 .github/release-notes/current.md 读取，
-      # 不用 generate_release_notes 自动生成的英文提交列表。
+      # Release body 会原样展示在客户端的更新弹窗里（前端用 textContent 渲染，只把
+      # http(s) 网址转成可点击链接，不做 Markdown 解析），因此固定从
+      # .github/release-notes/current.md 读取，不用 generate_release_notes 自动生成的英文提交列表。
       # 发版流程：先编辑该文件 → 提交 → 再打 tag。
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

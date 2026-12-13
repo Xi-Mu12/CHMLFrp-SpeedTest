@@ -2575,6 +2575,28 @@ updateSettings.innerHTML = `<div class="settings-group-head">更新</div>
     </div>`;
 document.querySelector('#view-settings .settings-list').append(updateSettings);
 
+// 公告里的网址用可点击的链接渲染。notes 来自 Release 正文，不能直接塞 innerHTML，
+// 这里只把 http(s) 片段拆出来生成 a 元素，其余内容按纯文本插入。
+const UPDATE_URL_RE = /https?:\/\/[^\s<>"'，。；：、）】」》]+/g;
+function renderUpdateNotes(el, text) {
+    el.textContent = '';
+    const src = text || '（该版本未提供更新说明）';
+    let last = 0;
+    for (const m of src.matchAll(UPDATE_URL_RE)) {
+        if (m.index > last) el.append(src.slice(last, m.index));
+        const a = document.createElement('a');
+        a.href = m[0];
+        a.textContent = m[0];
+        a.addEventListener('click', (e) => {
+            e.preventDefault();
+            BrowserOpenURL(m[0]);
+        });
+        el.append(a);
+        last = m.index + m[0].length;
+    }
+    if (last < src.length) el.append(src.slice(last));
+}
+
 function renderUpdateState(st) {
     if (!st) return;
     updateSnapshot = st;
@@ -2591,8 +2613,10 @@ function renderUpdateState(st) {
 
     if (version) $('updateVersion').textContent = `v${version}`;
     const notes = $('updateNotes');
-    notes.textContent = info.notes || '（该版本未提供更新说明）';
-    notes.classList.toggle('hidden', status !== 'available');
+    renderUpdateNotes(notes, info.notes);
+    // 更新失败时也保留公告：里面写着官网手动下载地址，是失败后的兜底手段。
+    const showNotes = status === 'available' || (status === 'error' && !!info.version);
+    notes.classList.toggle('hidden', !showNotes);
 
     const progress = $('updateProgress');
     const hint = $('updateHint');

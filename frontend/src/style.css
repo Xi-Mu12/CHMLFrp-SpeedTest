@@ -691,6 +691,8 @@
 .update-version{font-size:21px;letter-spacing:.3px;color:var(--text)}
 .update-current{font-size:11px;color:var(--dim)}
 .update-notes{max-height:280px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-family:inherit;font-size:12px;line-height:1.75;color:var(--muted);background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:14px 16px;margin:0;user-select:text}
+.update-notes a{color:var(--orange);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.update-notes a:hover{opacity:.82}
 .update-hint{margin-top:14px;font-size:12px;color:var(--muted);line-height:1.6;min-height:18px}
 .update-progress{display:block;width:100%;height:6px;margin-top:14px;accent-color:var(--orange)}
 .update-progress.hidden{display:none}

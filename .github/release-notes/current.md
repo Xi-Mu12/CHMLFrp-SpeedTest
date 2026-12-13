@@ -1,6 +1,7 @@
 CHMLFrp 测速 v1.48.0
 
-提示：如果更新下载缓慢，请先开启 VPN 再重试。
+提示：如果更新下载缓慢，请先开启 VPN 再重试。如果更新仍然失败，请前往官网手动下载：
+https://ximua.top/download/
 
 本版新增「节点状态」视图，不用登录就能看到所有节点的在线情况、今日流量与负载。
 
@@ -17,6 +18,8 @@ CHMLFrp 测速 v1.48.0
 
 · 节点状态数据来自 CHMLFrp 官方接口，带 60 秒缓存减少请求；点「刷新」可绕过缓存
   立即取最新值。
+· 自动更新优先从官网下载安装包，失败时自动回退 GitHub；如果仍然更新失败，请到官网
+  手动下载：https://ximua.top/download/
 · 窗口最大化按钮改为读取窗口真实状态：点击按钮、双击标题栏、系统快捷键、拖拽边框
   缩放都会同步图标，同时修掉最大化瞬间的灰底残留。
 · 设置页与 MC 查询页不再限制 840px 宽度，MC 表单改为三列，全屏时右侧不再留白。
@@ -30,7 +33,9 @@ CHMLFrp 测速 v1.48.0
 升级方式
 
 · 已安装旧版：启动后会收到本更新，应用内直接升级即可。
+· 如果应用内更新失败，请到官网按原文件名手动下载对应安装包：
+  https://ximua.top/download/
 · Windows：下载 setup.exe 安装版，或解压 zip 绿色版运行。
 · Linux：dpkg -i CHMLFrp-SpeedTest-linux-amd64.deb，或解压 zip 运行。
 · macOS：打开 dmg 把应用拖进「应用程序」（Apple Silicon）。
-· 官网下载：https://t.ximua.top
+· 官网下载：https://ximua.top/download/

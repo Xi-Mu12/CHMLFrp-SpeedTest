@@ -44,6 +44,10 @@ type UpdateInfo struct {
 // 由它在主程序退出后运行新版本的安装包。
 const updateHelperName = "updater.exe"
 
+// updatePageURL 是更新弹窗「前往下载」打开的页面。固定指向官网下载目录：
+// GitHub 在部分网络下打不开，出问题时让用户直接去官网手动下载更可靠。
+const updatePageURL = "https://ximua.top/download/"
+
 // updateTargetDir 返回主程序所在目录，也就是安装目录（或绿色版解压目录）。
 func updateTargetDir() (string, error) {
 	exe, err := os.Executable()
@@ -179,7 +183,7 @@ func (a *App) CheckForUpdate(manual bool) (UpdateState, error) {
 		Name:           rel.Name,
 		Notes:          rel.Notes,
 		PublishedAt:    rel.PublishedAt.Format("2006-01-02"),
-		PageURL:        rel.PageURL,
+		PageURL:        updatePageURL,
 		Size:           asset.Size,
 		CanAutoInstall: runtime.GOOS == "windows" && asset.URL != "",
 		InstallMode:    mode,
