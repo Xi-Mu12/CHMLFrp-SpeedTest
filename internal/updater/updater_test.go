@@ -311,8 +311,8 @@ func TestSourcesForMirrorsOnlyForGitHub(t *testing.T) {
 	if len(srcs) != 2+len(mirrorPrefixes) {
 		t.Fatalf("GitHub 地址应生成 1 个官网源 + 1 个直连 + %d 个镜像，实际 %d", len(mirrorPrefixes), len(srcs))
 	}
-	if srcs[0].label != "官网下载" || srcs[0].url != siteDownloadBaseURL+"x.zip" {
-		t.Fatalf("官网源应排在第一位: %+v", srcs[0])
+	if srcs[0].label != "官网下载" || srcs[0].url != siteDownloadBaseURL+"x.zip?v=v1" {
+		t.Fatalf("官网源应排在第一位并带版本参数: %+v", srcs[0])
 	}
 	if srcs[1].url != gh || !strings.HasPrefix(srcs[1].label, "GitHub") {
 		t.Fatalf("GitHub 直连应排在官网之后: %+v", srcs[1])
@@ -336,12 +336,18 @@ func TestSiteSourceForMapsAssetName(t *testing.T) {
 	if !ok {
 		t.Fatal("GitHub 资产应映射出官网下载地址")
 	}
-	want := siteDownloadBaseURL + "CHMLFrp-SpeedTest-windows-amd64-setup.exe"
+	want := siteDownloadBaseURL + "CHMLFrp-SpeedTest-windows-amd64-setup.exe?v=v1.48.1"
 	if src.url != want {
 		t.Fatalf("官网地址不符：%s，期望 %s", src.url, want)
 	}
 	if _, ok := siteSourceFor("http://127.0.0.1:9000/pkg.zip"); ok {
 		t.Fatal("非 GitHub 地址不应映射官网源")
+	}
+	// 无法从地址里取出 tag 时仍映射官网源，只是不带版本参数。
+	noTag := "https://github.com/o/r/releases/download/pkg.zip"
+	src, ok = siteSourceFor(noTag)
+	if !ok || src.url != siteDownloadBaseURL+"pkg.zip" {
+		t.Fatalf("无 tag 的资产地址映射异常: %+v", src)
 	}
 }
 

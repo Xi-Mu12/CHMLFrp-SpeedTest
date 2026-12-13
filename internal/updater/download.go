@@ -105,8 +105,10 @@ type source struct {
 
 // siteSourceFor 把 GitHub 资产地址映射成官网下载地址。
 //
-// 官网按原文件名存放 CI 产物（例如 /download/CHMLFrp-SpeedTest-windows-amd64-setup.exe），
-// 文件名直接取资产地址的最后一段。非 GitHub 地址（如测试用的本地服务）不改写。
+// 官网按原文件名存放 CI 产物（例如 /downloads/CHMLFrp-SpeedTest-windows-amd64-setup.exe），
+// 文件名直接取资产地址的最后一段。发版时同名文件会被覆盖，而 CDN 可能继续缓存上一版，
+// 因此把 Release tag 作为查询参数带上（?v=v1.48.0），保证每个版本取到各自的新文件。
+// 非 GitHub 地址（如测试用的本地服务）不改写。
 func siteSourceFor(raw string) (source, bool) {
 	u, err := url.Parse(raw)
 	if err != nil || !strings.EqualFold(u.Host, "github.com") {
@@ -116,7 +118,22 @@ func siteSourceFor(raw string) (source, bool) {
 	if name == "" || name == "." || name == "/" {
 		return source{}, false
 	}
-	return source{label: "官网下载", url: siteDownloadBaseURL + url.PathEscape(name)}, true
+	dl := siteDownloadBaseURL + url.PathEscape(name)
+	if tag := releaseTagFromAssetPath(u.Path); tag != "" {
+		dl += "?v=" + url.QueryEscape(tag)
+	}
+	return source{label: "官网下载", url: dl}, true
+}
+
+// releaseTagFromAssetPath 从 /owner/repo/releases/download/<tag>/<file> 里取出 tag。
+func releaseTagFromAssetPath(p string) string {
+	parts := strings.Split(strings.Trim(p, "/"), "/")
+	for i := 0; i+3 < len(parts); i++ {
+		if parts[i] == "releases" && parts[i+1] == "download" {
+			return parts[i+2]
+		}
+	}
+	return ""
 }
 
 // sourcesFor 生成候选源：官网下载优先，其次 GitHub 直连，最后追加国内加速镜像。
