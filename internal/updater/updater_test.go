@@ -308,13 +308,16 @@ func payloadBytes(n int) []byte {
 func TestSourcesForMirrorsOnlyForGitHub(t *testing.T) {
 	gh := "https://github.com/o/r/releases/download/v1/x.zip"
 	srcs := sourcesFor(gh)
-	if len(srcs) != 1+len(mirrorPrefixes) {
-		t.Fatalf("GitHub 地址应生成 1 个直连 + %d 个镜像，实际 %d", len(mirrorPrefixes), len(srcs))
+	if len(srcs) != 2+len(mirrorPrefixes) {
+		t.Fatalf("GitHub 地址应生成 1 个官网源 + 1 个直连 + %d 个镜像，实际 %d", len(mirrorPrefixes), len(srcs))
 	}
-	if srcs[0].url != gh || !strings.HasPrefix(srcs[0].label, "GitHub") {
-		t.Fatalf("直连应排在第一位: %+v", srcs[0])
+	if srcs[0].label != "官网下载" || srcs[0].url != siteDownloadBaseURL+"x.zip" {
+		t.Fatalf("官网源应排在第一位: %+v", srcs[0])
 	}
-	for _, s := range srcs[1:] {
+	if srcs[1].url != gh || !strings.HasPrefix(srcs[1].label, "GitHub") {
+		t.Fatalf("GitHub 直连应排在官网之后: %+v", srcs[1])
+	}
+	for _, s := range srcs[2:] {
 		if !strings.HasSuffix(s.url, gh) {
 			t.Fatalf("镜像地址应为「前缀+原始地址」: %s", s.url)
 		}
@@ -324,6 +327,77 @@ func TestSourcesForMirrorsOnlyForGitHub(t *testing.T) {
 	plain := sourcesFor(local)
 	if len(plain) != 1 || plain[0].url != local {
 		t.Fatalf("非 GitHub 地址不应被改写: %+v", plain)
+	}
+}
+
+func TestSiteSourceForMapsAssetName(t *testing.T) {
+	raw := "https://github.com/Xi-Mu12/CHMLFrp-SpeedTest/releases/download/v1.48.1/CHMLFrp-SpeedTest-windows-amd64-setup.exe"
+	src, ok := siteSourceFor(raw)
+	if !ok {
+		t.Fatal("GitHub 资产应映射出官网下载地址")
+	}
+	want := siteDownloadBaseURL + "CHMLFrp-SpeedTest-windows-amd64-setup.exe"
+	if src.url != want {
+		t.Fatalf("官网地址不符：%s，期望 %s", src.url, want)
+	}
+	if _, ok := siteSourceFor("http://127.0.0.1:9000/pkg.zip"); ok {
+		t.Fatal("非 GitHub 地址不应映射官网源")
+	}
+}
+
+func TestDownloadPrefersSiteSource(t *testing.T) {
+	payload := payloadBytes(probeBytes * 2)
+	srv, rangeCount := rangeServer(t, payload, rangeOK)
+	defer srv.Close()
+
+	old := siteDownloadBaseURL
+	siteDownloadBaseURL = srv.URL + "/download/"
+	t.Cleanup(func() { siteDownloadBaseURL = old })
+
+	sum := sha256.Sum256(payload)
+	digest := "sha256:" + hex.EncodeToString(sum[:])
+	dest := filepath.Join(t.TempDir(), "pkg.zip")
+
+	// GitHub 地址只用来生成文件名；官网源能下完就不该再访问它。
+	raw := "https://github.com/o/r/releases/download/v1/pkg.zip"
+	if err := Download(context.Background(), raw, dest, int64(len(payload)), digest, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(dest)
+	if err != nil || string(got) != string(payload) {
+		t.Fatalf("官网源下载内容不符: %v", err)
+	}
+	if atomic.LoadInt32(rangeCount) == 0 {
+		t.Fatal("未向官网源发起下载请求")
+	}
+}
+
+func TestDownloadFallsBackWhenSiteFileMissing(t *testing.T) {
+	payload := payloadBytes(probeBytes * 2)
+	site := httptest.NewServer(http.NotFoundHandler())
+	defer site.Close()
+	mirror, _ := rangeServer(t, payload, rangeOK)
+	defer mirror.Close()
+
+	oldBase, oldMirrors := siteDownloadBaseURL, mirrorPrefixes
+	siteDownloadBaseURL = site.URL + "/download/"
+	mirrorPrefixes = []string{mirror.URL + "/"}
+	t.Cleanup(func() {
+		siteDownloadBaseURL = oldBase
+		mirrorPrefixes = oldMirrors
+	})
+
+	sum := sha256.Sum256(payload)
+	digest := "sha256:" + hex.EncodeToString(sum[:])
+	dest := filepath.Join(t.TempDir(), "pkg.zip")
+
+	raw := "https://github.com/o/r/releases/download/v1/pkg.zip"
+	if err := Download(context.Background(), raw, dest, int64(len(payload)), digest, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(dest)
+	if err != nil || string(got) != string(payload) {
+		t.Fatalf("官网缺文件时未正确回退: %v", err)
 	}
 }
 

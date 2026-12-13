@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -59,6 +61,11 @@ var mirrorPrefixes = []string{
 	"https://ghproxy.net/",
 }
 
+// siteDownloadBaseURL 是官网下载目录：发版后把 CI 产物按原文件名放进去，
+// 客户端优先从这里下载；文件还没上传或内容不一致时自动回退 GitHub 与镜像。
+// 独立成变量便于测试替换。
+var siteDownloadBaseURL = "https://ximua.top/download/"
+
 // errRangeUnsupported 表示服务端（或中间层）忽略了 Range 请求。
 // 此时按块写入会把整包写错位置，必须退回单连接下载。
 var errRangeUnsupported = errors.New("服务端不支持分段下载")
@@ -96,10 +103,31 @@ type source struct {
 	url   string
 }
 
-// sourcesFor 生成候选源：GitHub 官方地址优先直连，随后追加国内加速镜像。
-// 非 GitHub 地址（例如测试用的本地服务）原样返回，不做任何改写。
+// siteSourceFor 把 GitHub 资产地址映射成官网下载地址。
+//
+// 官网按原文件名存放 CI 产物（例如 /download/CHMLFrp-SpeedTest-windows-amd64-setup.exe），
+// 文件名直接取资产地址的最后一段。非 GitHub 地址（如测试用的本地服务）不改写。
+func siteSourceFor(raw string) (source, bool) {
+	u, err := url.Parse(raw)
+	if err != nil || !strings.EqualFold(u.Host, "github.com") {
+		return source{}, false
+	}
+	name := path.Base(u.Path)
+	if name == "" || name == "." || name == "/" {
+		return source{}, false
+	}
+	return source{label: "官网下载", url: siteDownloadBaseURL + url.PathEscape(name)}, true
+}
+
+// sourcesFor 生成候选源：官网下载优先，其次 GitHub 直连，最后追加国内加速镜像。
+// 官网还没有对应文件时 probeSource 会失败（404）或校验不通过，下载器会自动换源。
+// 非 GitHub 地址（例如测试用的本地服务）原样返回，只探一次。
 func sourcesFor(raw string) []source {
-	srcs := []source{{label: "GitHub 直连", url: raw}}
+	srcs := make([]source, 0, 2+len(mirrorPrefixes))
+	if site, ok := siteSourceFor(raw); ok {
+		srcs = append(srcs, site)
+	}
+	srcs = append(srcs, source{label: "GitHub 直连", url: raw})
 	if strings.HasPrefix(raw, "https://github.com/") || strings.HasPrefix(raw, "http://github.com/") {
 		for _, prefix := range mirrorPrefixes {
 			srcs = append(srcs, source{label: prefix, url: prefix + raw})
@@ -216,10 +244,11 @@ func probeAll(ctx context.Context, list []source) []probe {
 
 // planSources 决定候选的尝试顺序。
 //
-// 直连首块够用就直接走直连：国内直连 GitHub 虽然单连接偏慢，但分段并发能把速度拉起来，
-// 而第三方镜像经常失效，探测它们反而白白多等几秒。只有直连首块明显不行（或探测失败）
-// 时才并发探测镜像，把实测更快的排在前面。直连探测失败也不代表下载一定失败，
-// 所以始终保留它作为最后的兜底；直连真正下载失败时，Download 还会再补测一次镜像。
+// 首选源（官网下载，其次 GitHub 直连）首块够用就直接走它：国内直连 GitHub 虽然单连接偏慢，
+// 但分段并发能把速度拉起来，而第三方镜像经常失效，探测它们反而白白多等几秒。
+// 只有首选源首块明显不行（或探测失败，例如官网还没上传该文件）时才并发探测其余源，
+// 把实测更快的排在前面。首选源探测失败也不代表下载一定失败，所以仍保留为最后的兜底；
+// 首选源真正下载失败时，Download 还会再补测一次其余源。
 func planSources(ctx context.Context, list []source) []probe {
 	if len(list) == 0 {
 		return nil
@@ -242,9 +271,9 @@ func planSources(ctx context.Context, list []source) []probe {
 
 // Download 下载安装包到 dest，先写 .part，全部校验通过后才改名为正式文件。
 //
-// 流程：探测直连速度（够快就不折腾镜像）→ 选源 → 支持 Range 且体积够大就并发分段，
-// 否则单连接；分段失败会退回单连接 → 落盘后统一做大小与 SHA256 校验。
-// 任一源失败自动换下一个，全部失败才报错。
+// 流程：探测官网源速度（够快就不再折腾 GitHub 与镜像）→ 选源 → 支持 Range 且体积够大
+// 就并发分段，否则单连接；分段失败会退回单连接 → 落盘后统一做大小与 SHA256 校验。
+// 任一源失败自动换下一个（官网文件缺失或校验不符时回退 GitHub），全部失败才报错。
 // 任何失败（网络中断、取消、大小超限、摘要不符）都会删除 .part 临时文件，
 // 不会把半成品留给安装阶段。
 func Download(ctx context.Context, url, dest string, expectedSize int64, digest string, onProgress ProgressFunc) (err error) {
@@ -299,7 +328,7 @@ func Download(ctx context.Context, url, dest string, expectedSize int64, digest 
 	}
 
 	err = try(plans)
-	// 直连够快时 planSources 不会探测镜像；万一直连真正下载失败，再补测一次镜像兜底。
+	// 首选源够快时 planSources 不会探测其余源；万一它真正下载失败，再补测一次 GitHub/镜像兜底。
 	if err != nil && ctx.Err() == nil && len(srcs) > 1 && len(plans) == 1 && plans[0].bps >= directGoodEnoughBps {
 		if alt := probeAll(ctx, srcs[1:]); len(alt) > 0 {
 			err = try(alt)

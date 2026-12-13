@@ -77,6 +77,8 @@
 - 官网下载：<https://t.ximua.top>
 - GitHub Releases：<https://github.com/Xi-Mu12/CHMLFrp-SpeedTest/releases/latest>
 
+自动更新会优先从官网 <https://ximua.top/download/> 按原文件名拉取安装包（例如 `CHMLFrp-SpeedTest-windows-amd64-setup.exe`），文件未上传或校验不符时自动回退 GitHub。
+
 > 带宽测速会临时占用账号的隧道配额并消耗流量，节点越多、时长越长，消耗越大。
 
 ## 环境要求
