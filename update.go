@@ -46,7 +46,7 @@ const updateHelperName = "updater.exe"
 
 // updatePageURL 是更新弹窗「前往下载」打开的页面。固定指向官网下载目录：
 // GitHub 在部分网络下打不开，出问题时让用户直接去官网手动下载更可靠。
-const updatePageURL = "https://ximua.top/download/"
+const updatePageURL = "https://t.ximua.top/#download"
 
 // updateTargetDir 返回主程序所在目录，也就是安装目录（或绿色版解压目录）。
 func updateTargetDir() (string, error) {

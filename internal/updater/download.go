@@ -64,7 +64,7 @@ var mirrorPrefixes = []string{
 // siteDownloadBaseURL 是官网下载目录：发版后把 CI 产物按原文件名放进去，
 // 客户端优先从这里下载；文件还没上传或内容不一致时自动回退 GitHub 与镜像。
 // 独立成变量便于测试替换。
-var siteDownloadBaseURL = "https://ximua.top/download/"
+var siteDownloadBaseURL = "https://t.ximua.top/downloads/"
 
 // errRangeUnsupported 表示服务端（或中间层）忽略了 Range 请求。
 // 此时按块写入会把整包写错位置，必须退回单连接下载。
