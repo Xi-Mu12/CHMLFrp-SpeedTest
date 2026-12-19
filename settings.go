@@ -280,10 +280,17 @@ func (a *App) RequestClose() {
 // 返回 true 表示拦截；此时窗口仍然存在，前端可以弹“最小化/退出”询问框。
 func (a *App) handleBeforeClose(ctx context.Context) bool {
 	if a.quitting.Load() {
-		return false
+		// Windows：Wails 默认退出是线程安全的，放行；macOS/Linux：阻止 Wails
+		// 在非主线程直接调用 AppKit/GTK 的默认退出路径，由 QuitApp 的异步退出完成。
+		return !wailsDefaultQuitSafe
 	}
 	switch a.GetCloseAction() {
 	case "quit":
+		if !wailsDefaultQuitSafe {
+			// 不走 Wails 的非主线程默认退出：由 QuitApp 清理后走平台安全退出。
+			go a.QuitApp()
+			return true
+		}
 		return false
 	case "tray":
 		if trayReady.Load() {

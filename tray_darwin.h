@@ -14,6 +14,9 @@ void chmlTraySetAutostartChecked(int checked);
 // 退出时移除菜单栏图标。
 void chmlTrayQuit(void);
 
+// 请求应用退出：内部异步调度到主线程停止 NSApp 主循环。
+void chmlQuitApplication(void);
+
 #ifdef __cplusplus
 }
 #endif

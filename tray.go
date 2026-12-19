@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"sync/atomic"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -11,8 +10,9 @@ import (
 // 用原子变量记录，避免 systray 回调线程与 Wails 主线程竞争。
 var windowHidden int32
 
-// trayReady 表示托盘是否真的初始化成功。Linux 无托盘环境时 systray 可能
-// 不触发 onReady，此时“关闭即隐藏”会把窗口藏到找不回来，需要降级为询问。
+// trayReady 表示托盘是否真的初始化成功。Linux 上 energye/systray 会在连接
+// D-Bus 之前就触发 onReady，因此改为探测 StatusNotifierWatcher 宿主确认可用；
+// 托盘不可用时“关闭即隐藏”会把窗口藏到找不回来，需要降级为询问。
 var trayReady atomic.Bool
 
 // trayIconData 由平台分支文件提供（icon_windows.go / icon_unix.go）：
@@ -44,16 +44,12 @@ func (a *App) toggleWindow() {
 }
 
 // showWindow 恢复、显示并前置主窗口（若已最小化则先取消最小化）。
+// 平台差异（线程亲和性）由 platformShowWindow 处理。
 func (a *App) showWindow() {
 	if a.ctx == nil {
 		return
 	}
-	if runtime.WindowIsMinimised(a.ctx) {
-		runtime.WindowUnminimise(a.ctx)
-	}
-	runtime.WindowShow(a.ctx)
-	runtime.WindowSetAlwaysOnTop(a.ctx, true)
-	runtime.WindowSetAlwaysOnTop(a.ctx, false)
+	platformShowWindow(a.ctx)
 	atomic.StoreInt32(&windowHidden, 0)
 }
 
@@ -82,9 +78,6 @@ func (a *App) QuitApp() {
 	atomic.AddInt64(&a.preferRun, 1)
 	a.CleanupBandwidth()
 	quitTray()
-	if a.ctx != nil {
-		runtime.Quit(a.ctx)
-	} else {
-		os.Exit(0)
-	}
+	// quitApplication 按平台保证在主线程/UI 线程安全执行退出。
+	quitApplication(a.ctx)
 }

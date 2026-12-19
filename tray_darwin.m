@@ -166,3 +166,22 @@ void chmlTrayQuit(void) {
         }
     });
 }
+
+void chmlQuitApplication(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        // 与 Wails 的退出动作一致，但确保在主线程执行。
+        [NSApp stop:nil];
+        [NSApp abortModal];
+        // stop: 只设置停止标志，投递一个空事件唤醒 run loop 让它尽快检查并退出。
+        NSEvent *event = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                            location:NSZeroPoint
+                                       modifierFlags:0
+                                           timestamp:0
+                                        windowNumber:0
+                                             context:nil
+                                             subtype:0
+                                               data1:0
+                                               data2:0];
+        [NSApp postEvent:event atStart:YES];
+    });
+}

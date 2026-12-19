@@ -10,7 +10,23 @@ package main
 */
 import "C"
 
-import "unsafe"
+import (
+	"context"
+	"os"
+	"unsafe"
+)
+
+// Wails 在 macOS 上的默认 Quit 会从后台 goroutine 直接执行 AppKit
+// [NSApp stop:]/[NSApp abortModal]，必须在主线程执行才安全。
+const wailsDefaultQuitSafe = false
+
+// quitApplication 通过原生主线程调度退出 Wails 的 NSApp 主循环。
+func quitApplication(ctx context.Context) {
+	if ctx == nil {
+		os.Exit(0)
+	}
+	C.chmlQuitApplication()
+}
 
 // trayOwner 供 C 回调拿到 App 实例。只会在启动时写入一次，之后只读。
 var trayOwner *App
@@ -63,9 +79,13 @@ func chmlTrayOnToggleAutostart() {
 
 //export chmlTrayOnQuit
 func chmlTrayOnQuit() {
-	if a := trayOwner; a != nil {
-		a.QuitApp()
+	a := trayOwner
+	if a == nil {
+		return
 	}
+	// 该回调运行在 AppKit 主线程：CleanupBandwidth 最多会等几秒，
+	// 必须放到后台 goroutine，避免卡死主线程（退出会由主线程队列完成）。
+	go a.QuitApp()
 }
 
 func boolToCInt(v bool) C.int {
