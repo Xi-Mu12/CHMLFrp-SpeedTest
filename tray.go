@@ -4,7 +4,6 @@ import (
 	"os"
 	"sync/atomic"
 
-	"github.com/energye/systray"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -19,61 +18,14 @@ var trayReady atomic.Bool
 // trayIconData 由平台分支文件提供（icon_windows.go / icon_unix.go）：
 // Windows 用 icon.ico，macOS / Linux 用 appicon.png。
 
-// startTray 启动系统托盘。必须在 Wails 的 OnStartup 之后调用，
-// 因为回调里要用到 a.ctx 来操作窗口。
-func (a *App) startTray() {
-	go systray.Run(func() {
-		// onReady：真正初始化图标与菜单
-		onTrayReady(a)
-	}, func() {
-		// onExit：托盘退出时无需额外处理，程序即将结束
-	})
-}
+// startTray / quitTray 由平台分支文件提供：
+//   - tray_systray.go：Windows / Linux 使用 energye/systray；
+//   - tray_darwin.go：macOS 使用原生 NSStatusItem。
+//
+// macOS 不能使用 energye/systray：它会在非主线程调用 [NSApp run] 并替换
+// Wails 的 NSApplicationDelegate，导致启动即闪退，也会破坏 Wails 的退出流程。
 
-// onTrayReady 在 systray 初始化完成后执行：设置图标、标题、菜单、点击行为。
-func onTrayReady(a *App) {
-	trayReady.Store(true)
-	if len(trayIconData) > 0 {
-		systray.SetIcon(trayIconData)
-	}
-	systray.SetTitle("CHMLFrp 测速")
-	systray.SetTooltip("CHMLFrp 网络测速工具")
-
-	// 左键单击：显示/隐藏主窗口切换
-	systray.SetOnClick(func(menu systray.IMenu) {
-		a.toggleWindow()
-	})
-	// 右键：弹出菜单
-	systray.SetOnRClick(func(menu systray.IMenu) {
-		_ = menu.ShowMenu()
-	})
-
-	// 右键菜单项
-	mShow := systray.AddMenuItem("显示主窗口", "恢复并前置主窗口")
-	mAutostart := systray.AddMenuItemCheckbox("开机自启", "开机时自动启动", a.autostartEnabled())
-	systray.AddSeparator()
-	mQuit := systray.AddMenuItem("退出程序", "完全退出 CHMLFrp 测速")
-
-	mShow.Click(func() {
-		a.showWindow()
-	})
-	mAutostart.Click(func() {
-		enable := !mAutostart.Checked()
-		if err := a.SetAutostart(enable); err != nil {
-			return
-		}
-		if enable {
-			mAutostart.Check()
-		} else {
-			mAutostart.Uncheck()
-		}
-	})
-	mQuit.Click(func() {
-		a.QuitApp()
-	})
-}
-
-// autostartEnabled 读取注册表里的开机自启状态，读取失败时返回 false。
+// autostartEnabled 读取开机自启状态，读取失败时返回 false。
 func (a *App) autostartEnabled() bool {
 	on, err := a.GetAutostart()
 	if err != nil {
@@ -129,7 +81,7 @@ func (a *App) QuitApp() {
 	atomic.AddInt64(&a.speedRun, 1)
 	atomic.AddInt64(&a.preferRun, 1)
 	a.CleanupBandwidth()
-	systray.Quit()
+	quitTray()
 	if a.ctx != nil {
 		runtime.Quit(a.ctx)
 	} else {
