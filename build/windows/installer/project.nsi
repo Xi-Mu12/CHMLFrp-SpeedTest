@@ -97,17 +97,33 @@ Name "${INFO_PRODUCTNAME}"
 OutFile "..\..\bin\${INFO_PROJECTNAME}-${ARCH}-installer.exe" # Name of the installer's file.
 !ifdef WAILS_INSTALL_SCOPE
   !if "${WAILS_INSTALL_SCOPE}" == "user"
-    InstallDir "$LOCALAPPDATA\Programs\${INFO_PRODUCTNAME}"
+    !define CHML_DEFAULT_INSTDIR "$LOCALAPPDATA\Programs\${INFO_PRODUCTNAME}"
   !else
-    InstallDir "$PROGRAMFILES64\${INFO_COMPANYNAME}\${INFO_PRODUCTNAME}"
+    !define CHML_DEFAULT_INSTDIR "$PROGRAMFILES64\${INFO_COMPANYNAME}\${INFO_PRODUCTNAME}"
   !endif
 !else
-  InstallDir "$PROGRAMFILES64\${INFO_COMPANYNAME}\${INFO_PRODUCTNAME}"
-!endif # Default installing folder ($PROGRAMFILES is Program Files folder).
+  !define CHML_DEFAULT_INSTDIR "$PROGRAMFILES64\${INFO_COMPANYNAME}\${INFO_PRODUCTNAME}"
+!endif
+InstallDir "${CHML_DEFAULT_INSTDIR}" # Default installing folder ($PROGRAMFILES is Program Files folder).
 ShowInstDetails show # This will always show the installation details.
 
 Function .onInit
    !insertmacro wails.checkArchitecture
+
+   # 自定义安装目录的旧版升级：安装器每次都会回到默认目录，若不找回原目录，
+   # 静默升级会把新版装到默认目录，旧目录里仍是旧版，更新后仍会提示更新。
+   # 新更新器会用 /D= 显式传入当前目录（此时 $INSTDIR 不是默认值），不覆盖它；
+   # 旧更新器只传 /S，这里读取上次写入的 InstallLocation 并确认主程序存在后沿用。
+   StrCmp $INSTDIR "${CHML_DEFAULT_INSTDIR}" 0 chml_inst_dir_done
+   SetRegView 64
+   ReadRegStr $0 HKCU "${UNINST_KEY}" "InstallLocation"
+   StrCmp $0 "" 0 chml_inst_dir_check
+   ReadRegStr $0 HKLM "${UNINST_KEY}" "InstallLocation"
+   chml_inst_dir_check:
+   StrCmp $0 "" chml_inst_dir_done
+   IfFileExists "$0\${PRODUCT_EXECUTABLE}" 0 chml_inst_dir_done
+   StrCpy $INSTDIR $0
+   chml_inst_dir_done:
 FunctionEnd
 
 Section

@@ -8,6 +8,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"flag"
 	"fmt"
 	"io"
@@ -90,8 +92,13 @@ func main() {
 
 	// 安装版：跑安装包静默覆盖安装，文件由安装器负责，不需要自己替换。
 	if c.setup != "" {
-		logger.printf("运行安装包: %s", c.setup)
-		if err := runInstaller(c.setup, logger); err != nil {
+		exePath := filepath.Join(c.target, c.exe)
+		before, beforeErr := fileSHA256(exePath)
+		if beforeErr != nil {
+			logger.printf("读取当前主程序哈希失败（跳过安装后校验）: %v", beforeErr)
+		}
+		logger.printf("运行安装包: %s（目标目录: %s）", c.setup, c.target)
+		if err := runInstaller(c.setup, c.target, logger); err != nil {
 			logger.printf("安装包执行失败: %v", err)
 			// 失败也要把程序拉起来，否则用户面对的是「点了更新，然后什么都没了」。
 			if code := relaunch(c, logger); code != 0 {
@@ -100,6 +107,20 @@ func main() {
 			os.Exit(5)
 		}
 		_ = os.Remove(c.setup)
+		if beforeErr == nil {
+			after, afterErr := fileSHA256(exePath)
+			if afterErr != nil {
+				logger.printf("校验新版本主程序失败: %v", afterErr)
+			} else if after == before {
+				// 安装器没覆盖正在运行的那个目录（通常是被装到了默认目录），
+				// 继续拉起旧程序只会让用户陷入「更新完还是旧版本」的循环。
+				logger.printf("安装完成但主程序未变化，可能安装到了其他目录: %s", exePath)
+				if code := relaunch(c, logger); code != 0 {
+					os.Exit(code)
+				}
+				os.Exit(7)
+			}
+		}
 		logger.printf("安装完成")
 		if code := relaunch(c, logger); code != 0 {
 			os.Exit(code)
@@ -129,11 +150,12 @@ func main() {
 
 // runInstaller 静默运行 NSIS 安装包。
 //
-// 不传 /D=：NSIS 要求 /D 必须是最后一个参数且不能加引号，而安装路径含空格
-// （产品名是「CHMLFrp 测速」），Go 拼接命令行会自动加引号导致解析失败。
-// 安装版用的目录本来就是安装器上次记住的那个默认目录，静默升级不需要重新指定。
-func runInstaller(setupPath string, logger *logger) error {
-	cmd := exec.Command(setupPath, "/S")
+// 必须把当前程序所在目录通过 /D= 传给安装器：安装器不带 /D= 时每次都会装回
+// 默认目录，自定义安装目录的用户会被装到别处，旧目录里的程序仍是旧版本，
+// 结果更新完仍提示更新。NSIS 要求 /D= 必须是最后一个参数且不能加引号，
+// 具体命令行拼接见 installer_windows.go。
+func runInstaller(setupPath, targetDir string, logger *logger) error {
+	cmd := installerCommand(setupPath, targetDir)
 	cmd.Dir = filepath.Dir(setupPath)
 	if err := cmd.Start(); err != nil {
 		return err
@@ -272,6 +294,20 @@ func commit(done []swapped) {
 			_ = os.Remove(r.dst + ".old")
 		}
 	}
+}
+
+// fileSHA256 用于确认安装器确实覆盖了当前运行目录里的主程序。
+func fileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // copyFileRetry 应对杀毒软件/索引服务短暂占用文件的情况。
