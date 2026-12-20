@@ -107,7 +107,7 @@ type source struct {
 //
 // 官网按原文件名存放 CI 产物（例如 /downloads/CHMLFrp-SpeedTest-windows-amd64-setup.exe），
 // 文件名直接取资产地址的最后一段。发版时同名文件会被覆盖，而 CDN 可能继续缓存上一版，
-// 因此把 Release tag 作为查询参数带上（?v=v1.48.0），保证每个版本取到各自的新文件。
+// 因此把 Release tag 作为查询参数带上（?v=v1.48.1），保证每个版本取到各自的新文件。
 // 非 GitHub 地址（如测试用的本地服务）不改写。
 func siteSourceFor(raw string) (source, bool) {
 	u, err := url.Parse(raw)
